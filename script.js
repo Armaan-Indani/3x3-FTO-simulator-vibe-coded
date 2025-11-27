@@ -17,6 +17,20 @@ const TESSELLATION = 4; // Higher = smoother cuts, slower generation. 6 is good 
 const SNAP_ANGLE = (2 * Math.PI) / 3; // 120 degrees
 const ANIMATION_SPEED = 0.15; // Radians per frame approx
 
+// --- Keyboard face move mapping ---
+// Keys '1'..'8' map to the 8 octahedron faces (possibleAxes[0..7])
+// Hold Shift for opposite direction.
+const KEY_FACE_MAP = {
+    '1': 0,
+    '2': 1,
+    '3': 2,
+    '4': 3,
+    '5': 4,
+    '6': 5,
+    '7': 6,
+    '8': 7
+};
+
 // --- Globals ---
 let scene, camera, renderer, controls;
 let puzzleGroup;
@@ -90,6 +104,9 @@ function init() {
     
     document.getElementById('btn-scramble').addEventListener('click', scramblePuzzle);
     document.getElementById('btn-reset').addEventListener('click', resetPuzzle);
+
+    // Keyboard: face moves
+    window.addEventListener('keydown', onKeyDown);
 
     // Hide loading
     document.getElementById('loading').style.display = 'none';
@@ -447,8 +464,6 @@ function updatePuzzleVisuals(angle) {
     // 2. Apply rotation to them.
 }
 
-
-
 function snapRotation() {
     // Find nearest multiple of 120 degrees (2PI/3)
     const sector = Math.round(currentRotationAngle / SNAP_ANGLE);
@@ -540,6 +555,38 @@ function resetPuzzle() {
     pieces.forEach(p => {
         p.quaternion.identity();
         p.position.set(0,0,0);
+    });
+}
+
+function onKeyDown(event) {
+    if (isAnimating || !possibleAxes || possibleAxes.length === 0) return;
+
+    const axisIdx = KEY_FACE_MAP[event.key];
+    if (axisIdx === undefined) return; // key not mapped
+
+    // Shift = opposite direction
+    const dir = event.shiftKey ? -1 : 1;
+    performFaceTurn(axisIdx, dir);
+}
+
+function performFaceTurn(axisIdx, dir) {
+    const axis = possibleAxes[axisIdx];
+    if (!axis) return;
+
+    const angle = dir * SNAP_ANGLE;
+
+    // Identify pieces in this layer (same logic as scramblePuzzle)
+    const moving = [];
+    pieces.forEach(p => {
+        const pos = p.userData.originalCentroid.clone().applyMatrix4(p.matrixWorld);
+        if (pos.dot(axis.normal) > CUT_DIST) {
+            moving.push(p);
+        }
+    });
+
+    // Instant snap (like scramble)
+    moving.forEach(p => {
+        p.rotateOnWorldAxis(axis.normal, angle);
     });
 }
 
