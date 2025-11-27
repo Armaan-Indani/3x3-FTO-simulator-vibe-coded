@@ -1,40 +1,40 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>3x3 Face Turning Octahedron Simulator</title>
-    
-    <link rel="stylesheet" href="styles.css">
-</head>
-<body>
+
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
     <div id="container"></div>
     <div id="ui">
-        <h1>Face Turning Octahedron</h1>
-        <p>Drag on a face to rotate it.</p>
-        <p>Left Click + Drag to rotate puzzle view.</p>
-        <p>Right Click + Drag to pan.</p>
-        <p>Scroll to zoom.</p>
-        <div class="controls">
-            <button id="btn-scramble">Scramble</button>
-            <button id="btn-reset">Reset</button>
-        </div>
+      <h1>Face Turning Octahedron</h1>
+      <p>Drag on a face to rotate it.</p>
+      <p>Left Click + Drag to rotate puzzle view.</p>
+      <p>Right Click + Drag to pan.</p>
+      <p>Scroll to zoom.</p>
+      <div class="controls">
+        <button id="btn-scramble">Scramble</button>
+        <button id="btn-reset">Reset</button>
+      </div>
     </div>
     <div id="loading">
-        <div>Generating Geometry...</div>
-        <div class="spinner"></div>
+      <div>Generating Geometry...</div>
+      <div class="spinner"></div>
     </div>
 
     <!-- Import Three.js as a module -->
     <script type="importmap">
-        {
-            "imports": {
-                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
-            }
+      {
+        "imports": {
+          "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+          "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
         }
+      }
     </script>
 
     <script type="module" src="script.js"></script>
-</body>
+  </body>
 </html>
