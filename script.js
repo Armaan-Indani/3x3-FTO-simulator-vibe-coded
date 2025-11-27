@@ -2,18 +2,18 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 // --- Configuration ---
-const CUT_DIST = 0.15; // Distance of cut plane from center. Face center is ~0.577. 0.15 gives a nice FTO cut.
+const CUT_DIST = 0.1924500897; // Distance of cut plane from center. Face center is ~0.577. 0.15 gives a nice FTO cut.
 const FACE_COLORS = [
-  0xffffff, // 0: White
-  0xffff00, // 1: Yellow
-  0xff0000, // 2: Red
-  0xffa500, // 3: Orange
-  0x0000ff, // 4: Blue
-  0x00ff00, // 5: Green
-  0x800080, // 6: Purple
-  0x808080, // 7: Grey
+  0xffffff, // 1: White
+  0x800080, // 2: Purple
+  0x00ff00, // 3: Green
+  0xff0000, // 4: Red
+  0x0000ff, // 5: Blue
+  0xffa500, // 6: Orange
+  0xffff00, // 7: Yellow
+  0x808080, // 8: Grey
 ];
-const TESSELLATION = 4; // Higher = smoother cuts, slower generation. 6 is good balance.
+const TESSELLATION = 5; // Higher = smoother cuts, slower generation. 6 is good balance.
 const SNAP_ANGLE = (2 * Math.PI) / 3; // 120 degrees
 const ANIMATION_SPEED = 0.15; // Radians per frame approx
 
