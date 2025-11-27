@@ -115,6 +115,11 @@ function init() {
     .addEventListener("click", scramblePuzzle);
   document.getElementById("btn-reset").addEventListener("click", resetPuzzle);
 
+  // Run typed sequence of moves
+  document
+    .getElementById("btn-run-sequence")
+    .addEventListener("click", runMoveSequence);
+
   // Keyboard: face moves
   window.addEventListener("keydown", onKeyDown);
 
@@ -660,6 +665,66 @@ function scramblePuzzle() {
   doMove();
 }
 
+function runMoveSequence() {
+  if (isAnimating) return;
+
+  const inputEl = document.getElementById("move-sequence");
+  if (!inputEl) return;
+
+  const text = inputEl.value.trim();
+  if (!text) return;
+
+  const moves = parseMoveSequence(text);
+  if (moves.length === 0) return;
+
+  isAnimating = true;
+  applyMoveSequence(moves, 150); // 150 ms per move; adjust as you like
+}
+
+// Notation: 1..8 = faces; " ' " or "-" = inverse
+// Examples: "1 2 3' 4- 5 6' 7 8"
+function parseMoveSequence(text) {
+  const tokens = text.split(/[\s,]+/);
+  const moves = [];
+
+  tokens.forEach((tok) => {
+    if (!tok) return;
+    const m = tok.match(/^([1-8])(['-]?)$/);
+    if (!m) return;
+
+    const faceNumber = parseInt(m[1], 10); // 1..8
+    const axisIdx = faceNumber - 1; // 0..7 (for possibleAxes)
+
+    let dir = 1;
+    if (m[2] === "'" || m[2] === "-") {
+      dir = -1;
+    }
+
+    moves.push({ axisIdx, dir });
+  });
+
+  return moves;
+}
+
+function applyMoveSequence(moves, speedMs) {
+  let i = 0;
+
+  function step() {
+    if (i >= moves.length) {
+      isAnimating = false;
+      return;
+    }
+
+    const { axisIdx, dir } = moves[i];
+    performFaceTurn(axisIdx, dir);
+    i++;
+
+    setTimeout(step, speedMs);
+  }
+
+  step();
+}
+
 function resetPuzzle() {
   if (isAnimating) return;
   pieces.forEach((p) => {
@@ -669,6 +734,12 @@ function resetPuzzle() {
 }
 
 function onKeyDown(event) {
+  // Ignore keyboard moves if a text input or textarea is focused
+  const active = document.activeElement;
+  if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
+    return;
+  }
+
   if (isAnimating || !possibleAxes || possibleAxes.length === 0) return;
 
   const axisIdx = KEY_FACE_MAP[event.key];
