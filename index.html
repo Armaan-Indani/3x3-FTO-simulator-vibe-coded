@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3x3 Face Turning Octahedron Simulator</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #1a1a1a; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        #container { width: 100vw; height: 100vh; }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 20px;
+            border-radius: 10px;
+            pointer-events: none;
+            user-select: none;
+        }
+        h1 { margin: 0 0 10px 0; font-size: 24px; text-shadow: 0 2px 4px rgba(0,0,0,0.5); }
+        p { margin: 5px 0; font-size: 14px; color: #ccc; }
+        .controls {
+            margin-top: 20px;
+            pointer-events: auto;
+            display: flex;
+            gap: 10px;
+        }
+        button {
+            background: #4CAF50;
+            border: none;
+            color: white;
+            padding: 10px 20px;
+            text-align: center;
+            text-decoration: none;
+            display: inline-block;
+            font-size: 16px;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        button:hover { background: #45a049; }
+        button:disabled { background: #555; cursor: default; }
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 24px;
+            background: rgba(0,0,0,0.8);
+            padding: 20px;
+            border-radius: 10px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+            margin-top: 10px;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+    <div id="container"></div>
+    <div id="ui">
+        <h1>Face Turning Octahedron</h1>
+        <p>Drag on a face to rotate it.</p>
+        <p>Left Click + Drag to rotate puzzle view.</p>
+        <p>Right Click + Drag to pan.</p>
+        <p>Scroll to zoom.</p>
+        <div class="controls">
+            <button id="btn-scramble">Scramble</button>
+            <button id="btn-reset">Reset</button>
+        </div>
+    </div>
+    <div id="loading">
+        <div>Generating Geometry...</div>
+        <div class="spinner"></div>
+    </div>
+
+    <!-- Import Three.js as a module -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
+
+        // --- Configuration ---
+        const CUT_DIST = 0.15; // Distance of cut plane from center. Face center is ~0.577. 0.15 gives a nice FTO cut.
+        const FACE_COLORS = [
+            0xFFFFFF, // 0: White
+            0xFFFF00, // 1: Yellow
+            0xFF0000, // 2: Red
+            0xFFA500, // 3: Orange
+            0x0000FF, // 4: Blue
+            0x00FF00, // 5: Green
+            0x800080, // 6: Purple
+            0x808080  // 7: Grey
+        ];
+        const TESSELLATION = 6; // Higher = smoother cuts, slower generation. 6 is good balance.
+        const SNAP_ANGLE = (2 * Math.PI) / 3; // 120 degrees
+        const ANIMATION_SPEED = 0.15; // Radians per frame approx
+
+        // --- Globals ---
+        let scene, camera, renderer, controls;
+        let puzzleGroup;
+        let pieces = []; // Array of { mesh, originalCentroid, currentGroupMask }
+        let isAnimating = false;
+        let isDragging = false;
+        let startMouse = new THREE.Vector2();
+        let intersectPoint = new THREE.Vector3();
+        let activePiece = null;
+        let activeFaceNormal = null; // The normal of the face we clicked on
+        let possibleAxes = []; // The 8 face normals
+        let selectedAxisIndex = -1;
+        let currentRotationAngle = 0;
+        let raycaster = new THREE.Raycaster();
+        let mouse = new THREE.Vector2();
+
+        // --- Initialization ---
+        function init() {
+            const container = document.getElementById('container');
+
+            // Scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x222222);
+
+            // Camera
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(4, 3, 5);
+            camera.lookAt(0, 0, 0);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.shadowMap.enabled = true;
+            container.appendChild(renderer.domElement);
+
+            // Lights
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+
+            const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+            dirLight.position.set(5, 10, 7);
+            dirLight.castShadow = true;
+            scene.add(dirLight);
+            
+            const dirLight2 = new THREE.DirectionalLight(0xffffff, 0.5);
+            dirLight2.position.set(-5, -5, -5);
+            scene.add(dirLight2);
+
+            // Controls
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+
+            // Generate Puzzle
+            generatePuzzle();
+
+            // Events
+            window.addEventListener('resize', onWindowResize);
+            renderer.domElement.addEventListener('pointerdown', onPointerDown);
+            renderer.domElement.addEventListener('pointermove', onPointerMove);
+            renderer.domElement.addEventListener('pointerup', onPointerUp);
+            
+            document.getElementById('btn-scramble').addEventListener('click', scramblePuzzle);
+            document.getElementById('btn-reset').addEventListener('click', resetPuzzle);
+
+            // Hide loading
+            document.getElementById('loading').style.display = 'none';
+
+            // Loop
+            renderer.setAnimationLoop(animate);
+        }
+
+        // --- Geometry Generation ---
+        function generatePuzzle() {
+            puzzleGroup = new THREE.Group();
+            scene.add(puzzleGroup);
+
+            // 1. Define Octahedron Geometry
+            // Vertices
+            const vertices = [
+                new THREE.Vector3(1, 0, 0),  // 0
+                new THREE.Vector3(-1, 0, 0), // 1
+                new THREE.Vector3(0, 1, 0),  // 2
+                new THREE.Vector3(0, -1, 0), // 3
+                new THREE.Vector3(0, 0, 1),  // 4
+                new THREE.Vector3(0, 0, -1)  // 5
+            ];
+
+            // Faces (indices)
+            const indices = [
+                [0, 2, 4], [0, 4, 3], [0, 3, 5], [0, 5, 2],
+                [1, 4, 2], [1, 3, 4], [1, 5, 3], [1, 2, 5]
+            ];
+
+            // Calculate Face Normals (Axes)
+            possibleAxes = [];
+            indices.forEach(faceIndices => {
+                const vA = vertices[faceIndices[0]];
+                const vB = vertices[faceIndices[1]];
+                const vC = vertices[faceIndices[2]];
+                const cb = new THREE.Vector3().subVectors(vC, vB);
+                const ab = new THREE.Vector3().subVectors(vA, vB);
+                const normal = new THREE.Vector3().crossVectors(cb, ab).normalize();
+                possibleAxes.push({ normal: normal, center: new THREE.Vector3().add(vA).add(vB).add(vC).divideScalar(3) });
+            });
+
+            // 2. Generate Pieces via Subdivision
+            // We will collect geometry for each unique "signature".
+            // Signature = 8-bit integer, bit i is 1 if point is "above" cut plane i.
+            // Cut plane i: normal = possibleAxes[i].normal, distance = CUT_DIST.
+            
+            const pieceGeometries = new Map(); // Signature -> Array of triangles
+
+            // Helper to check side
+            const getSide = (point, planeIndex) => {
+                const plane = possibleAxes[planeIndex];
+                const dist = point.dot(plane.normal);
+                return dist > CUT_DIST;
+            };
+
+            const getSignature = (point) => {
+                let sig = 0;
+                for(let i=0; i<8; i++) {
+                    if(getSide(point, i)) sig |= (1 << i);
+                }
+                return sig;
+            };
+
+            // Subdivide a triangle and classify
+            const subdivideAndClassify = (v1, v2, v3, depth, faceIndex) => {
+                if (depth === 0) {
+                    const center = new THREE.Vector3().add(v1).add(v2).add(v3).divideScalar(3);
+                    const sig = getSignature(center);
+                    
+                    if (!pieceGeometries.has(sig)) pieceGeometries.set(sig, []);
+                    
+                    // Push triangle with color info
+                    // We store: [p1x, p1y, p1z, p2x, p2y, p2z, p3x, p3y, p3z, faceIndex]
+                    pieceGeometries.get(sig).push({ v1: v1.clone(), v2: v2.clone(), v3: v3.clone(), faceIndex });
+                    return;
+                }
+
+                const v12 = new THREE.Vector3().lerpVectors(v1, v2, 0.5);
+                const v23 = new THREE.Vector3().lerpVectors(v2, v3, 0.5);
+                const v31 = new THREE.Vector3().lerpVectors(v3, v1, 0.5);
+
+                subdivideAndClassify(v1, v12, v31, depth - 1, faceIndex);
+                subdivideAndClassify(v12, v2, v23, depth - 1, faceIndex);
+                subdivideAndClassify(v31, v23, v3, depth - 1, faceIndex);
+                subdivideAndClassify(v12, v23, v31, depth - 1, faceIndex);
+            };
+
+            // Iterate over all 8 faces of the octahedron
+            indices.forEach((faceIndices, faceIdx) => {
+                subdivideAndClassify(vertices[faceIndices[0]], vertices[faceIndices[1]], vertices[faceIndices[2]], TESSELLATION, faceIdx);
+            });
+
+            // 3. Create Meshes
+            const blackMaterial = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.6, metalness: 0.1 });
+            
+            pieceGeometries.forEach((tris, sig) => {
+                if (tris.length === 0) return;
+
+                // Create geometry
+                const geometry = new THREE.BufferGeometry();
+                const positions = [];
+                const normals = [];
+                const colors = [];
+
+                // Calculate centroid for the piece
+                const pieceCentroid = new THREE.Vector3();
+                let count = 0;
+
+                tris.forEach(t => {
+                    pieceCentroid.add(t.v1).add(t.v2).add(t.v3);
+                    count += 3;
+                });
+                pieceCentroid.divideScalar(count);
+
+                // Build mesh
+                // To make it solid, we can extrude inwards to the piece centroid (scaled)
+                const innerScale = 0.8; // Scale towards origin? Or towards piece centroid?
+                // Simple approach: Just thick tiles. Extrude each vertex towards origin by some amount.
+                // Better: Extrude towards origin.
+                
+                tris.forEach(t => {
+                    // Outer face (Colored)
+                    const c = new THREE.Color(FACE_COLORS[t.faceIndex]);
+                    
+                    // Vertices
+                    const p1 = t.v1;
+                    const p2 = t.v2;
+                    const p3 = t.v3;
+
+                    // Normal
+                    const n = new THREE.Vector3().crossVectors(new THREE.Vector3().subVectors(p2, p1), new THREE.Vector3().subVectors(p3, p1)).normalize();
+
+                    // Push outer triangle
+                    positions.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z);
+                    normals.push(n.x, n.y, n.z, n.x, n.y, n.z, n.x, n.y, n.z);
+                    colors.push(c.r, c.g, c.b, c.r, c.g, c.b, c.r, c.g, c.b);
+
+                    // Inner face (Black) - offset towards origin
+                    const d = 0.1; // Thickness
+                    // We want to extrude "inwards". Since it's an octahedron, "inwards" is towards (0,0,0).
+                    const p1_in = p1.clone().multiplyScalar(1 - d);
+                    const p2_in = p2.clone().multiplyScalar(1 - d);
+                    const p3_in = p3.clone().multiplyScalar(1 - d);
+
+                    // Push inner triangle (winding reversed)
+                    positions.push(p1_in.x, p1_in.y, p1_in.z, p3_in.x, p3_in.y, p3_in.z, p2_in.x, p2_in.y, p2_in.z);
+                    // Normal points in
+                    const n_in = n.clone().negate();
+                    normals.push(n_in.x, n_in.y, n_in.z, n_in.x, n_in.y, n_in.z, n_in.x, n_in.y, n_in.z);
+                    // Black color
+                    colors.push(0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1);
+
+                    // Sides (Black)
+                    // Quad 1: p1-p2-p2_in-p1_in
+                    // Tri 1: p1, p2, p2_in
+                    // Tri 2: p1, p2_in, p1_in
+                    const pushSide = (a, b, b_in, a_in) => {
+                        const ns = new THREE.Vector3().crossVectors(new THREE.Vector3().subVectors(b, a), new THREE.Vector3().subVectors(a_in, a)).normalize();
+                        positions.push(a.x, a.y, a.z, b.x, b.y, b.z, b_in.x, b_in.y, b_in.z);
+                        normals.push(ns.x, ns.y, ns.z, ns.x, ns.y, ns.z, ns.x, ns.y, ns.z);
+                        colors.push(0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1);
+
+                        positions.push(a.x, a.y, a.z, b_in.x, b_in.y, b_in.z, a_in.x, a_in.y, a_in.z);
+                        normals.push(ns.x, ns.y, ns.z, ns.x, ns.y, ns.z, ns.x, ns.y, ns.z);
+                        colors.push(0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1);
+                    };
+
+                    pushSide(p1, p2, p2_in, p1_in);
+                    pushSide(p2, p3, p3_in, p2_in);
+                    pushSide(p3, p1, p1_in, p3_in);
+                });
+
+                geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+                geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+                geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+                
+                // Material
+                const material = new THREE.MeshStandardMaterial({ 
+                    vertexColors: true, 
+                    roughness: 0.4, 
+                    metalness: 0.1,
+                    polygonOffset: true,
+                    polygonOffsetFactor: 1, // Help with z-fighting if any
+                    polygonOffsetUnits: 1
+                });
+
+                const mesh = new THREE.Mesh(geometry, material);
+                mesh.userData = { 
+                    originalCentroid: pieceCentroid.clone(),
+                    signature: sig
+                };
+                
+                // Add black edges for better visibility
+                // (Optional, can be heavy)
+                
+                puzzleGroup.add(mesh);
+                pieces.push(mesh);
+            });
+        }
+
+        // --- Interaction ---
+        function onPointerDown(event) {
+            if (isAnimating) return;
+            
+            // Calculate mouse position
+            const rect = renderer.domElement.getBoundingClientRect();
+            mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+            mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(pieces);
+
+            if (intersects.length > 0) {
+                // Disable controls while dragging puzzle
+                controls.enabled = false;
+                isDragging = true;
+                activePiece = intersects[0].object;
+                intersectPoint.copy(intersects[0].point);
+                startMouse.set(event.clientX, event.clientY);
+                
+                // Find which face we clicked
+                // We can use the normal of the intersection
+                // But the mesh normal might be the side.
+                // Let's find the closest face normal to the intersection normal
+                let bestDot = -1;
+                let bestAxis = -1;
+                const n = intersects[0].face.normal.clone().transformDirection(activePiece.matrixWorld).normalize();
+                
+                // Check against all 8 axes
+                possibleAxes.forEach((axis, i) => {
+                    const d = n.dot(axis.normal);
+                    if (d > bestDot) {
+                        bestDot = d;
+                        bestAxis = i;
+                    }
+                });
+                
+                activeFaceNormal = possibleAxes[bestAxis].normal;
+            }
+        }
+
+        function onPointerMove(event) {
+            if (!isDragging || isAnimating || !activePiece) return;
+
+            const dx = event.clientX - startMouse.x;
+            const dy = event.clientY - startMouse.y;
+            
+            if (selectedAxisIndex === -1) {
+                // Determine axis if moved enough
+                if (Math.sqrt(dx*dx + dy*dy) > 5) {
+                    determineRotationAxis(event.clientX, event.clientY);
+                }
+            } else {
+                // Rotate
+                // Project mouse movement onto the tangent of the rotation
+                // Simple approach: Use the distance dragged as angle
+                // We need to know direction.
+                // Let's use a sensitivity factor
+                const sensitivity = 0.01;
+                currentRotationAngle = (dx + dy) * sensitivity; // Simplified
+                
+                // Better: Project mouse delta onto vector perpendicular to axis on screen?
+                // Too complex for now. Just use linear drag.
+                // Let's try to make it intuitive:
+                // If we drag in the direction of the face turn, it rotates.
+                
+                updatePuzzleVisuals(currentRotationAngle);
+            }
+        }
+
+        function determineRotationAxis(currentX, currentY) {
+            // We have 8 axes.
+            // We need to find which axis the user intends to rotate.
+            // The user clicked on a piece. That piece belongs to N axes (where it is "above" the cut).
+            // We only consider axes that the piece is part of.
+            
+            const piecePos = activePiece.userData.originalCentroid.clone().applyMatrix4(activePiece.matrixWorld);
+            
+            let candidates = [];
+            possibleAxes.forEach((axis, i) => {
+                // Check if piece is in the "turning" layer of this axis
+                // We check current position against the static cut plane
+                if (piecePos.dot(axis.normal) > CUT_DIST) {
+                    candidates.push(i);
+                }
+            });
+
+            // Now, for each candidate, project the "turn line" onto the screen.
+            // The turn line is tangent to the circle of rotation at the click point.
+            // Tangent = Cross(Axis, (Point - Center)).
+            // But Center is 0. So Tangent = Cross(Axis, Point).
+            
+            let bestAxis = -1;
+            let maxDot = -1;
+            let dragVector = new THREE.Vector2(currentX - startMouse.x, -(currentY - startMouse.y)).normalize();
+
+            candidates.forEach(axisIdx => {
+                const axis = possibleAxes[axisIdx];
+                const tangent = new THREE.Vector3().crossVectors(axis.normal, intersectPoint).normalize();
+                
+                // Project tangent to screen space
+                const p1 = intersectPoint.clone();
+                const p2 = intersectPoint.clone().add(tangent);
+                
+                p1.project(camera);
+                p2.project(camera);
+                
+                const screenTangent = new THREE.Vector2(p2.x - p1.x, p2.y - p1.y).normalize();
+                
+                const dot = Math.abs(dragVector.dot(screenTangent));
+                if (dot > maxDot) {
+                    maxDot = dot;
+                    bestAxis = axisIdx;
+                    // Determine sign
+                    const sign = dragVector.dot(screenTangent) > 0 ? 1 : -1;
+                    // We might need to flip sign based on how we defined tangent
+                }
+            });
+
+            if (bestAxis !== -1) {
+                selectedAxisIndex = bestAxis;
+                
+                // Fix direction
+                // Recalculate tangent for best axis
+                const axis = possibleAxes[bestAxis];
+                const tangent = new THREE.Vector3().crossVectors(axis.normal, intersectPoint).normalize();
+                const p1 = intersectPoint.clone();
+                const p2 = intersectPoint.clone().add(tangent);
+                p1.project(camera);
+                p2.project(camera);
+                const screenTangent = new THREE.Vector2(p2.x - p1.x, p2.y - p1.y).normalize();
+                
+                // Store a factor to map mouse pixels to radians
+                // If drag is along screenTangent, angle increases.
+                // We store the screen tangent to use in onPointerMove
+                activePiece.userData.screenTangent = screenTangent;
+            }
+        }
+        
+        function onPointerUp() {
+            if (!isDragging) return;
+            isDragging = false;
+            controls.enabled = true;
+
+            if (selectedAxisIndex !== -1) {
+                snapRotation();
+            }
+            
+            activePiece = null;
+            selectedAxisIndex = -1;
+            currentRotationAngle = 0;
+        }
+
+        function updatePuzzleVisuals(angle) {
+            // Rotate all pieces that belong to the selected axis
+            const axis = possibleAxes[selectedAxisIndex];
+            const q = new THREE.Quaternion().setFromAxisAngle(axis.normal, angle);
+            
+            pieces.forEach(p => {
+                // Check if piece is in the moving layer
+                // We use the CURRENT position of the piece (before this temporary rotation)
+                // Wait, if we are dragging, we are accumulating rotation.
+                // We need to know if the piece WAS in the layer at the start of the drag.
+                // Yes, we should cache the "moving pieces" list at start of drag.
+            });
+            
+            // Actually, let's do it properly:
+            // 1. Identify moving pieces once when axis is selected.
+            // 2. Apply rotation to them.
+        }
+
+        // Redefine determineRotationAxis to cache moving pieces
+        let movingPieces = [];
+        
+        // Override the previous determineRotationAxis logic slightly to populate movingPieces
+        const _oldDetermine = determineRotationAxis;
+        determineRotationAxis = function(x, y) {
+            // ... (logic to find axis) ...
+            // Copy-paste logic for brevity in this thought block, but in real code I'll merge.
+            
+            const piecePos = activePiece.userData.originalCentroid.clone().applyMatrix4(activePiece.matrixWorld);
+            let candidates = [];
+            possibleAxes.forEach((axis, i) => {
+                if (piecePos.dot(axis.normal) > CUT_DIST) candidates.push(i);
+            });
+
+            let bestAxis = -1;
+            let maxDot = -1;
+            let dragVector = new THREE.Vector2(x - startMouse.x, -(y - startMouse.y)).normalize();
+
+            candidates.forEach(axisIdx => {
+                const axis = possibleAxes[axisIdx];
+                const tangent = new THREE.Vector3().crossVectors(axis.normal, intersectPoint).normalize();
+                const p1 = intersectPoint.clone();
+                const p2 = intersectPoint.clone().add(tangent);
+                p1.project(camera);
+                p2.project(camera);
+                const screenTangent = new THREE.Vector2(p2.x - p1.x, p2.y - p1.y).normalize();
+                const dot = Math.abs(dragVector.dot(screenTangent));
+                if (dot > maxDot) {
+                    maxDot = dot;
+                    bestAxis = axisIdx;
+                }
+            });
+
+            if (bestAxis !== -1) {
+                selectedAxisIndex = bestAxis;
+                
+                // Identify moving pieces
+                movingPieces = [];
+                const axis = possibleAxes[selectedAxisIndex];
+                pieces.forEach(p => {
+                    // Check center position
+                    const pos = p.userData.originalCentroid.clone().applyMatrix4(p.matrixWorld);
+                    if (pos.dot(axis.normal) > CUT_DIST) {
+                        movingPieces.push({ mesh: p, startQuat: p.quaternion.clone(), startPos: p.position.clone() });
+                    }
+                });
+                
+                // Calculate screen tangent for direction
+                const tangent = new THREE.Vector3().crossVectors(axis.normal, intersectPoint).normalize();
+                const p1 = intersectPoint.clone();
+                const p2 = intersectPoint.clone().add(tangent);
+                p1.project(camera);
+                p2.project(camera);
+                activePiece.userData.screenTangent = new THREE.Vector2(p2.x - p1.x, p2.y - p1.y).normalize();
+            }
+        };
+
+        // Override onPointerMove to use movingPieces
+        onPointerMove = function(event) {
+            if (!isDragging || isAnimating || !activePiece) return;
+
+            const dx = event.clientX - startMouse.x;
+            const dy = event.clientY - startMouse.y;
+            
+            if (selectedAxisIndex === -1) {
+                if (Math.sqrt(dx*dx + dy*dy) > 5) {
+                    determineRotationAxis(event.clientX, event.clientY);
+                }
+            } else {
+                const dragVec = new THREE.Vector2(dx, -dy);
+                const tangent = activePiece.userData.screenTangent;
+                // Project drag onto tangent
+                const proj = dragVec.dot(tangent);
+                
+                // Sensitivity
+                currentRotationAngle = proj * 0.01;
+                
+                // Apply rotation
+                const axis = possibleAxes[selectedAxisIndex];
+                // We rotate around the origin (0,0,0)
+                
+                // Create rotation matrix
+                // We need to rotate the piece around the world origin.
+                // Piece's local origin is (0,0,0) usually, but we moved vertices?
+                // No, mesh position is (0,0,0) initially.
+                // So we just rotate the mesh object.
+                
+                // Wait, if we rotate the mesh object, it rotates around its own pivot.
+                // If the mesh pivot is at (0,0,0), it works.
+                // In generatePuzzle, we created geometry with vertices in world space.
+                // So mesh.position is (0,0,0).
+                // So rotating the mesh rotates around world origin. Correct.
+                
+                // However, if we have previous rotations, the local axes are rotated.
+                // We want to rotate around the WORLD axis.
+                
+                const qRot = new THREE.Quaternion().setFromAxisAngle(axis.normal, currentRotationAngle);
+                
+                movingPieces.forEach(mp => {
+                    mp.mesh.quaternion.copy(mp.startQuat).premultiply(qRot);
+                    mp.mesh.position.copy(mp.startPos).applyAxisAngle(axis.normal, currentRotationAngle);
+                    // Wait, if mesh pivot is (0,0,0), position should stay (0,0,0)?
+                    // No, if we rotate the mesh around (0,0,0), position stays (0,0,0) ONLY IF it was (0,0,0).
+                    // But after some moves, does the mesh position change?
+                    // If we always rotate around world origin, and mesh pivot is world origin, then mesh.position stays (0,0,0).
+                    // Let's verify.
+                    // If we use `mesh.rotateOnWorldAxis`, it rotates orientation.
+                    // Does it move the mesh? No.
+                    // But the pieces need to move around the center.
+                    // If the geometry is offset from pivot, rotating the pivot works.
+                    // Yes, geometry is defined relative to (0,0,0).
+                    // So mesh.position should always be (0,0,0)?
+                    // NO. If we rotate a group, the pieces move.
+                    // But here we are rotating individual meshes.
+                    // If mesh.position is (0,0,0), rotating the mesh rotates the geometry around (0,0,0).
+                    // This is correct.
+                    // So we don't need to update position, only quaternion?
+                    // YES, as long as mesh.position is (0,0,0).
+                    // BUT, wait.
+                    // If I rotate the top face 120 deg.
+                    // Then I rotate the front face.
+                    // The pieces that were on top are now on front.
+                    // Their local coordinate system is rotated.
+                    // If I rotate them around the WORLD Front Axis.
+                    // `mesh.rotateOnWorldAxis` handles this.
+                    
+                    // So:
+                    mp.mesh.quaternion.copy(mp.startQuat);
+                    mp.mesh.rotateOnWorldAxis(axis.normal, currentRotationAngle);
+                });
+            }
+        };
+
+        function snapRotation() {
+            // Find nearest multiple of 120 degrees (2PI/3)
+            const sector = Math.round(currentRotationAngle / SNAP_ANGLE);
+            const targetAngle = sector * SNAP_ANGLE;
+            
+            // Animate to target
+            isAnimating = true;
+            const startAngle = currentRotationAngle;
+            const duration = 200; // ms
+            const startTime = performance.now();
+            
+            const axis = possibleAxes[selectedAxisIndex];
+
+            function animateSnap(time) {
+                let t = (time - startTime) / duration;
+                if (t > 1) t = 1;
+                // Ease out
+                t = 1 - Math.pow(1 - t, 3);
+                
+                const angle = startAngle + (targetAngle - startAngle) * t;
+                
+                movingPieces.forEach(mp => {
+                    mp.mesh.quaternion.copy(mp.startQuat);
+                    mp.mesh.rotateOnWorldAxis(axis.normal, angle);
+                });
+
+                if (t < 1) {
+                    requestAnimationFrame(animateSnap);
+                } else {
+                    isAnimating = false;
+                    currentRotationAngle = 0;
+                    // Ensure exact snap
+                    movingPieces.forEach(mp => {
+                        mp.mesh.quaternion.copy(mp.startQuat);
+                        mp.mesh.rotateOnWorldAxis(axis.normal, targetAngle);
+                    });
+                }
+            }
+            requestAnimationFrame(animateSnap);
+        }
+
+        // --- Scramble ---
+        function scramblePuzzle() {
+            if (isAnimating) return;
+            isAnimating = true;
+            
+            const moves = 20;
+            const speed = 100; // ms per move
+            let moveCount = 0;
+            
+            function doMove() {
+                if (moveCount >= moves) {
+                    isAnimating = false;
+                    return;
+                }
+                
+                // Pick random axis
+                const axisIdx = Math.floor(Math.random() * 8);
+                const axis = possibleAxes[axisIdx];
+                
+                // Pick random direction (1 or 2 sectors)
+                const dir = Math.random() > 0.5 ? 1 : -1;
+                const angle = dir * SNAP_ANGLE;
+                
+                // Identify pieces
+                const moving = [];
+                pieces.forEach(p => {
+                    const pos = p.userData.originalCentroid.clone().applyMatrix4(p.matrixWorld);
+                    if (pos.dot(axis.normal) > CUT_DIST) {
+                        moving.push(p);
+                    }
+                });
+                
+                // Animate? No, just snap for scramble to be fast?
+                // Let's do instant snap for scramble
+                moving.forEach(p => {
+                    p.rotateOnWorldAxis(axis.normal, angle);
+                });
+                
+                moveCount++;
+                setTimeout(doMove, speed);
+            }
+            
+            doMove();
+        }
+
+        function resetPuzzle() {
+            if (isAnimating) return;
+            pieces.forEach(p => {
+                p.quaternion.identity();
+                p.position.set(0,0,0);
+            });
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        init();
+    </script>
+</body>
+</html>
