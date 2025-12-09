@@ -1,5 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 
 // --- Configuration ---
 const CUT_DIST = 0.1924500897; // Distance of cut plane from center. Face center is ~0.577. 0.15 gives a nice FTO cut.
@@ -388,8 +391,57 @@ function generatePuzzle() {
       signature: sig,
     };
 
-    // Add black edges for better visibility
-    // (Optional, can be heavy)
+    // Add black edges for better visibility - only draw the outer boundary of each piece
+    // Collect unique outer edges from triangles (edges that appear only once = boundary)
+    const edgeMap = new Map();
+    const addEdge = (a, b) => {
+      // Create a canonical key for the edge (sorted by coordinates)
+      const keyA = `${a.x.toFixed(5)},${a.y.toFixed(5)},${a.z.toFixed(5)}`;
+      const keyB = `${b.x.toFixed(5)},${b.y.toFixed(5)},${b.z.toFixed(5)}`;
+      const key = keyA < keyB ? `${keyA}|${keyB}` : `${keyB}|${keyA}`;
+      if (edgeMap.has(key)) {
+        edgeMap.set(key, edgeMap.get(key) + 1);
+      } else {
+        edgeMap.set(key, 1);
+      }
+    };
+
+    // Process only outer triangles (the colored faces)
+    tris.forEach((t) => {
+      addEdge(t.v1, t.v2);
+      addEdge(t.v2, t.v3);
+      addEdge(t.v3, t.v1);
+    });
+
+    // Build line segments from boundary edges (edges that appear exactly once)
+    const linePositions = [];
+    edgeMap.forEach((count, key) => {
+      if (count === 1) {
+        const [keyA, keyB] = key.split('|');
+        const [ax, ay, az] = keyA.split(',').map(Number);
+        const [bx, by, bz] = keyB.split(',').map(Number);
+        // Offset slightly outward to avoid z-fighting
+        const offset = 0.001;
+        const midA = new THREE.Vector3(ax, ay, az);
+        const midB = new THREE.Vector3(bx, by, bz);
+        const outA = midA.clone().normalize().multiplyScalar(1 + offset);
+        const outB = midB.clone().normalize().multiplyScalar(1 + offset);
+        linePositions.push(ax * (1 + offset), ay * (1 + offset), az * (1 + offset));
+        linePositions.push(bx * (1 + offset), by * (1 + offset), bz * (1 + offset));
+      }
+    });
+
+    if (linePositions.length > 0) {
+      const lineGeometry = new LineSegmentsGeometry();
+      lineGeometry.setPositions(linePositions);
+      const lineMaterial = new LineMaterial({
+        color: 0x000000,
+        linewidth: 2, // width in pixels
+        resolution: new THREE.Vector2(window.innerWidth, window.innerHeight)
+      });
+      const lines = new LineSegments2(lineGeometry, lineMaterial);
+      mesh.add(lines);
+    }
 
     puzzleGroup.add(mesh);
     pieces.push(mesh);
@@ -777,6 +829,15 @@ function onWindowResize() {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  
+  // Update line material resolution for thick lines
+  pieces.forEach((mesh) => {
+    mesh.children.forEach((child) => {
+      if (child.material && child.material.resolution) {
+        child.material.resolution.set(window.innerWidth, window.innerHeight);
+      }
+    });
+  });
 }
 
 function createLabels() {
