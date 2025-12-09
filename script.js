@@ -47,6 +47,7 @@ let selectedAxisIndex = -1;
 let currentRotationAngle = 0;
 let raycaster = new THREE.Raycaster();
 let mouse = new THREE.Vector2();
+let labelElements = [];
 
 // --- Initialization ---
 function init() {
@@ -94,6 +95,7 @@ function init() {
   // Generate Puzzle
   try {
     generatePuzzle();
+    createLabels();
     // Hide loading
     document.getElementById("loading").style.display = "none";
   } catch (error) {
@@ -777,8 +779,55 @@ function onWindowResize() {
   renderer.setSize(window.innerWidth, window.innerHeight);
 }
 
+function createLabels() {
+  const labelsContainer = document.getElementById("labels");
+  if (!labelsContainer) return;
+  labelsContainer.innerHTML = "";
+  labelElements = [];
+
+  possibleAxes.forEach((axis, i) => {
+    const el = document.createElement("div");
+    el.className = "face-label";
+    el.textContent = (i + 1).toString();
+    labelsContainer.appendChild(el);
+    labelElements.push(el);
+  });
+}
+
+function updateLabels() {
+  if (!possibleAxes || possibleAxes.length === 0) return;
+
+  possibleAxes.forEach((axis, i) => {
+    const el = labelElements[i];
+    if (!el) return;
+
+    // Position slightly outside the face center
+    // The face center is at axis.center
+    // We can push it out along the normal
+    const pos = axis.center.clone().add(axis.normal.clone().multiplyScalar(0.5)); 
+    
+    // Check visibility
+    const viewVector = new THREE.Vector3().subVectors(camera.position, axis.center);
+    const dot = viewVector.dot(axis.normal);
+    
+    if (dot > 0) {
+        el.style.display = "block";
+        
+        pos.project(camera);
+        const x = (pos.x * 0.5 + 0.5) * window.innerWidth;
+        const y = (-(pos.y * 0.5) + 0.5) * window.innerHeight;
+
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+    } else {
+        el.style.display = "none";
+    }
+  });
+}
+
 function animate() {
   controls.update();
+  updateLabels();
   renderer.render(scene, camera);
 }
 
